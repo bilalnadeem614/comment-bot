@@ -1,0 +1,252 @@
+{
+  "name": "FAQ Knowledge Base (Tool) Public",
+  "nodes": [
+    {
+      "parameters": {
+        "operation": "pdf",
+        "options": {
+          "joinPages": true
+        }
+      },
+      "id": "367b11ca-0f5a-4e11-be40-81b1d037d942",
+      "name": "Extract FAQ Text",
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1.1,
+      "position": [
+        368,
+        -16
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Setup\n1. Upload your FAQ file to Google Drive.\n2. Open the file in Drive, copy its File ID from the URL (the long string between /d/ and /view in the share link), and paste it into the \"Get FAQ File (Google Drive)\" node's File ID field, replacing PASTE_YOUR_FAQ_FILE_ID_HERE.\n3. Confirm the Google Drive credential on that node is connected (n8n auto-linked \"Google Drive account\" — double check it has access to the file, e.g. the file is in an account/shared drive that credential can see).\n4. This is set up for a PDF (\"Extract FAQ Text\" operation = pdf). If your file is a plain .txt instead, open that node and change the operation dropdown to \"Text\" (nothing else needs to change). If it's a native Google Doc, add a Google File Conversion setting on the Drive node (Docs → PDF or Plain Text) so it downloads in a format Extract FAQ Text can read.\n5. This sub-workflow always returns the FULL FAQ document — it does not search/filter. Keep the file reasonably short so it fits comfortably in the agent's context.\n6. No trigger needs activating here — this workflow only runs when called as a tool by the Comment Reply Agent, via the \"Call n8n Workflow Tool\" node pointing at this workflow's ID.\n7. To update the FAQs, just replace the file content at the same Drive file (keep the same File ID) — no need to re-run anything here.",
+        "height": 240,
+        "width": 620,
+        "color": 4
+      },
+      "id": "ea649a28-33d7-40ab-a962-ef4c5d35259e",
+      "name": "Sticky Note e3d097ba",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -608,
+        -304
+      ]
+    },
+    {
+      "parameters": {
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "question"
+            }
+          ]
+        }
+      },
+      "id": "089d16ea-ec0e-441c-bf1a-392cad2d2a07",
+      "name": "When Called by Agent",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -208,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "download",
+        "fileId": {
+          "__rl": true,
+          "mode": "list",
+          "value": ""
+        },
+        "options": {}
+      },
+      "id": "ed51962b-ddf6-4f46-9291-85e7f06ca065",
+      "name": "Get FAQ File (Google Drive)",
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        80,
+        0
+      ],
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "0j2NnIkdnxnyxmgA",
+          "name": "Google Drive account"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const item = $input.first();\nconst raw = item.json;\nconst fullError = JSON.stringify(raw).toLowerCase();\n\nconst isRateLimit =\n  raw.statusCode === 429 ||\n  fullError.includes('429') ||\n  fullError.includes('rate-limit') ||\n  fullError.includes('rate limited') ||\n  fullError.includes('too many requests') ||\n  fullError.includes('rate_limit');\n\nconst errMessage = raw.error?.description || raw.error?.message || raw.error || raw.message || 'Unknown error';\n\nif (!isRateLimit) {\n  return [{ json: { isRateLimit: false, canRetry: false, error: errMessage } }];\n}\n\nconst state = $getWorkflowStaticData('node');\nif (state.executionId !== $execution.id) {\n  state.executionId = $execution.id;\n  state.retryCount = 0;\n}\nstate.retryCount += 1;\nconst retryCount = state.retryCount;\n\nif (retryCount > 3) {\n  return [{ json: { isRateLimit: true, canRetry: false, retryCount, error: `Rate limit retries exhausted (3/3). ${errMessage}` } }];\n}\n\nlet waitTime = null;\nconst retryHeader = raw.headers?.['retry-after'] || raw.headers?.['Retry-After'];\nif (retryHeader && !isNaN(Number(retryHeader))) {\n  waitTime = Number(retryHeader);\n}\nif (!waitTime) {\n  const m = fullError.match(/(?:retry(?:-after|\\s+after)|wait(?:\\s+for)?)\\s*[:=]?\\s*(\\d+(?:\\.\\d+)?)\\s*(ms|s|sec|seconds?|m|min|minutes?)?/i);\n  if (m) {\n    const val = parseFloat(m[1]);\n    const unit = (m[2] || 's').toLowerCase();\n    waitTime = unit.startsWith('ms') ? val / 1000 : (unit.startsWith('m') ? val * 60 : val);\n  }\n}\nif (!waitTime) {\n  const defaults = { 1: 15, 2: 30, 3: 60 };\n  waitTime = defaults[retryCount] || 60;\n}\n\nreturn [{ json: { ...raw, _retryCount: retryCount, waitTimeSeconds: Math.ceil(waitTime), isRateLimit: true, canRetry: true, error: errMessage } }];"
+      },
+      "id": "158dee6d-5e32-4beb-b161-f2719c3afbfa",
+      "name": "Parse-Error-FAQDrive",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        80,
+        256
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "a1",
+              "leftValue": "={{ $json.canRetry }}",
+              "operator": {
+                "operation": "equals",
+                "type": "boolean"
+              },
+              "rightValue": true
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          }
+        },
+        "options": {}
+      },
+      "id": "7e603239-290b-4c21-a3cf-e24e0928e662",
+      "name": "Should-Retry-FAQDrive",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        240,
+        256
+      ]
+    },
+    {
+      "parameters": {
+        "amount": "={{ $json.waitTimeSeconds }}"
+      },
+      "id": "8aaff680-50fb-481f-83da-bfe96dc3a9c7",
+      "name": "Wait-FAQDrive",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        240,
+        400
+      ],
+      "webhookId": "b8ce61a0-dc76-4b58-847c-b3031658c544"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "e1",
+              "name": "text",
+              "type": "string",
+              "value": "=FAQ document could not be retrieved due to a repeated error: {{ $json.error }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "cf3d96f4-c41f-41d1-8276-d5e3ef34fb9d",
+      "name": "FAQ Fetch Failed",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        400,
+        256
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "When Called by Agent": {
+      "main": [
+        [
+          {
+            "node": "Get FAQ File (Google Drive)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get FAQ File (Google Drive)": {
+      "main": [
+        [
+          {
+            "node": "Extract FAQ Text",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Parse-Error-FAQDrive",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse-Error-FAQDrive": {
+      "main": [
+        [
+          {
+            "node": "Should-Retry-FAQDrive",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Should-Retry-FAQDrive": {
+      "main": [
+        [
+          {
+            "node": "Wait-FAQDrive",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "FAQ Fetch Failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait-FAQDrive": {
+      "main": [
+        [
+          {
+            "node": "Get FAQ File (Google Drive)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": true
+  },
+  "versionId": "5c18e3bf-637b-49fb-a314-a4be3161dd46",
+  "meta": {
+    "aiBuilderAssisted": true,
+    "builderVariant": "mcp",
+    "instanceId": "065a2eddb3ce5a54c7c73505ce6c4f9a65e209fc435975de3ea8218f3f523ead"
+  },
+  "nodeGroups": [],
+  "id": "AXU2urzQKJFEyJeW",
+  "tags": []
+}
